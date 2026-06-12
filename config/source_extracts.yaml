@@ -1,0 +1,85 @@
+# ============================================================================
+# source_extracts.yaml — configuration for the DLD downloader
+# ============================================================================
+# This file configures ONE thing: how we download records from the Dubai Land
+# Department open-data gateway into local extract files (data/source_extracts).
+# It contains no credentials — the consumer-id below is a public value that
+# DLD embeds in its own webpage; we re-read it from the page at runtime and
+# only use this copy if that fails.
+
+api:
+  base_url: https://gateway.dubailand.gov.ae/open-data
+
+  # The gateway requires a "consumer-id" header. The value is public (it sits
+  # in the page source of the URL below) but can change, so the downloader
+  # scrapes the live page first and falls back to the value here.
+  consumer_id_scrape_url: https://dubailand.gov.ae/en/open-data/real-estate-data/
+  consumer_id_fallback: gkb3WvEG0rY9eilwXC0P2pTz8UzvLj9F
+
+  page_size: 1000        # records per request; the value DLD's own site uses
+  request_timeout_s: 60  # give up on a single request after this long
+
+  # Politeness: hard rules that protect the public gateway (see ADR 0006).
+  politeness:
+    min_delay_s: 1.5     # minimum wait between consecutive requests
+    jitter_s: 1.0        # random extra wait on top (0..1s)
+    max_retries: 4       # for server errors only; throttle signals never retry
+    backoff_base_s: 5    # retry waits grow: 5s, 10s, 20s, 40s
+
+# ----------------------------------------------------------------------------
+# Datasets and their request parameters.
+#
+# The gateway expects EVERY P_* key to be present in the request body; an
+# empty string means "no filter". We always send empty filters because the
+# goal is to archive everything — the only values we vary are the date window
+# and the paging keys, which the downloader fills in itself:
+#
+#   P_FROM_DATE / P_TO_DATE  date window, in MM/DD/YYYY (US format — the DLD
+#                            site itself converts to this before calling)
+#   P_TAKE                   page size (how many records per response)
+#   P_SKIP                   offset for pagination (0, 1000, 2000, ...)
+#   P_SORT                   sort key; empty = server default order
+#
+# The filter keys below mirror the dropdowns on DLD's open-data webpage.
+# Their semantics are inferred from that UI (the API is undocumented):
+#
+#   P_GROUP_ID        transaction group: sales / mortgages / gifts
+#                     (matches GROUP_EN in the response)
+#   P_IS_OFFPLAN      off-plan vs ready property (IS_OFFPLAN_EN in response)
+#   P_IS_FREE_HOLD    freehold vs non-freehold (IS_FREE_HOLD_EN in response)
+#   P_AREA_ID         area/community code (lookup: open-data/carea-lookup)
+#   P_USAGE_ID        usage: residential / commercial (USAGE_EN in response)
+#   P_PROP_TYPE_ID    property type: land / building / unit
+#   P_DATE_TYPE       (rents only) which date the window filters on, e.g.
+#                     registration vs contract start — exact semantics
+#                     unverified; empty works and is what the site sends
+#   P_VERSION         (rents only) new contract vs renewal
+# ----------------------------------------------------------------------------
+datasets:
+  transactions:
+    endpoint: transactions
+    params:
+      P_GROUP_ID: ""
+      P_IS_OFFPLAN: ""
+      P_IS_FREE_HOLD: ""
+      P_AREA_ID: ""
+      P_USAGE_ID: ""
+      P_PROP_TYPE_ID: ""
+  rents:
+    endpoint: rents
+    params:
+      P_DATE_TYPE: ""
+      P_IS_FREE_HOLD: ""
+      P_VERSION: ""
+      P_AREA_ID: ""
+      P_USAGE_ID: ""
+      P_PROP_TYPE_ID: ""
+
+paths:
+  extracts_dir: data/source_extracts  # downloaded files land here, one per day per fetch
+  control_dir: data/control           # watermark bookmark + run log
+
+# Registrations can appear in the gateway a few days after their transaction
+# date, so each nightly run re-downloads this many recent days. Duplicates
+# are resolved later in the integrated layer (latest fetch wins).
+lookback_days: 7

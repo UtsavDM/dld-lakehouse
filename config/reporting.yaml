@@ -1,0 +1,14 @@
+# reporting.yaml — configuration for the reporting layer (planned, phase 3).
+#
+# Consumption-shaped aggregate tables, driven by what the dashboard shows:
+#   - daily market summary (counts, AED volume, medians)
+#   - monthly price per sqm by area
+#   - gross rental yield by area (sales + rents combined)
+#   - off-plan share trend
+#   - pipeline health (from the run log)
+# Only these aggregates are ever published; record-level data stays local
+# (see ADR 0005).
+
+paths:
+  integrated_dir: data/integrated
+  reporting_dir: data/reporting

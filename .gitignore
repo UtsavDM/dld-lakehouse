@@ -1,0 +1,22 @@
+# Data and runtime state stay local — this repo publishes code, never data (ADR 0005)
+data/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+
+# Spark / Delta local runtime litter
+metastore_db/
+derby.log
+spark-warehouse/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+*.log

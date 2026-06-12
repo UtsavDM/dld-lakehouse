@@ -1,0 +1,12 @@
+# integrated.yaml — configuration for the integrated layer (planned, phase 2).
+#
+# The integrated layer parses raw lines with explicit schemas and produces
+# clean, de-duplicated, typed tables:
+#   - transactions / rent contracts: one row per TRANSACTION_NUMBER /
+#     contract, latest fetch wins (MERGE on the natural key)
+#   - dimensions: area, property type, usage, transaction group
+#   - schema-drift report: raw columns vs the expected column set
+
+paths:
+  raw_dir: data/raw
+  integrated_dir: data/integrated

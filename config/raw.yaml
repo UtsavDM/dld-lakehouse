@@ -1,0 +1,13 @@
+# raw.yaml — configuration for loading source extracts into the raw layer.
+#
+# The raw layer is a Delta table per dataset holding every extracted line
+# verbatim (no parsing — parsing happens in the integrated layer, so a
+# source schema change can never break this load).
+
+paths:
+  extracts_dir: data/source_extracts  # input: files written by the downloader
+  raw_dir: data/raw                   # output: one Delta table per dataset
+
+datasets:
+  - transactions
+  - rents
