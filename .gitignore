@@ -20,3 +20,6 @@ spark-warehouse/
 .idea/
 Thumbs.db
 *.log
+
+# Claude files
+*settings.local.json
