@@ -1,0 +1,108 @@
+# Nightly DLD archive — runs in GitHub Actions, not on a laptop.
+#
+# This file lives here for version control, but it RUNS from the private data
+# repo: copy it to `.github/workflows/nightly-archive.yml` there.
+#
+# Why it runs in the data repo and not here: the job needs write access to the
+# data repo, and a workflow's built-in GITHUB_TOKEN can only write to its own
+# repository. Running it there means the token it already has is enough — no
+# personal access token, no secrets to rotate. This repo is public, so the
+# workflow can check it out without credentials.
+#
+# The code and config are always taken from THIS repo at run time, so there is
+# exactly one copy of the gateway contract and the politeness policy.
+
+name: nightly-archive
+
+on:
+  schedule:
+    # 22:00 UTC = 02:00 Dubai. The downloader only ever fetches up to
+    # "yesterday in Dubai", so running after Dubai midnight picks up a whole
+    # day with nothing still accumulating.
+    - cron: "0 22 * * *"
+  workflow_dispatch:        # lets you run it by hand from the Actions tab
+
+# Never let two runs overlap: both would fetch the same days and hammer a
+# public gateway for nothing.
+concurrency:
+  group: dld-archive
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write        # to commit the new extract files
+
+    steps:
+      - name: Check out the data repo
+        uses: actions/checkout@v4
+        with:
+          path: data-repo
+          fetch-depth: 1     # shallow: we only ever append
+
+      - name: Check out the downloader (public repo)
+        uses: actions/checkout@v4
+        with:
+          repository: UtsavDM/dld-lakehouse
+          ref: master
+          path: code
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the downloader
+        run: pip install ./code
+
+      - name: Download
+        id: download
+        working-directory: data-repo
+        # Run from the DATA repo with the CODE repo's config. Every path in
+        # that config is relative to the working directory, so the files land
+        # at exactly the same relative paths as a local run:
+        #   data/source_extracts/{dataset}/slot_date=.../fetch_ts=....jsonl.gz
+        #   data/control/{watermarks.json,runs.jsonl}
+        #
+        # Exit code 2 means the gateway asked us to back off. That is not a
+        # failure to hide: whatever landed before the stop is still valid and
+        # must be committed, so the code is captured and re-raised at the end.
+        run: |
+          set +e
+          dld-download --config ../code/config/source_extracts.yaml
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Commit new extracts
+        working-directory: data-repo
+        run: |
+          git config user.name  "dld-archive-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A data
+          if git diff --cached --quiet; then
+            echo "nothing new to commit"
+            exit 0
+          fi
+          files=$(git diff --cached --name-only | wc -l)
+          git commit -m "archive: nightly run $(date -u +%Y-%m-%d) (${files} files)"
+          git push
+
+      - name: Report archive state
+        working-directory: data-repo
+        run: |
+          for ds in transactions rents; do
+            n=$(find "data/source_extracts/$ds" -mindepth 1 -maxdepth 1 -type d | wc -l)
+            echo "$ds: $n day-folders"
+          done
+          echo "--- watermarks ---"
+          cat data/control/watermarks.json
+
+      - name: Fail if the gateway throttled us
+        if: steps.download.outputs.exit_code == '2'
+        run: |
+          echo "::error::The gateway signalled throttling (exit 2). Whatever downloaded"
+          echo "::error::before the stop has been committed; the watermark is intact and"
+          echo "::error::tomorrow's run resumes from there. Do not re-run immediately."
+          exit 1

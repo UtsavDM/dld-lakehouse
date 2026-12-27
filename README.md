@@ -44,6 +44,10 @@ read any one of them and you know the others. Design decisions (including
 the reverse-engineered gateway contract and the politeness policy) are
 recorded in [`docs/adr/`](docs/adr/).
 
+What the extracted data actually contains — every field, real examples, and the
+traps that silently corrupt an aggregate — is in
+[`docs/data-dictionary.md`](docs/data-dictionary.md).
+
 ## Status / roadmap
 
 - [x] **MVP1a — downloader**: polite API client, immutable extracts,
