@@ -144,9 +144,10 @@ The `rents` catch-up ran all the way to 2026-12-22, so all 7 lookback days had
 (2026-12-22), so its other 6 lookback days were genuinely re-fetched. Same
 config, different outcome, entirely explained by how far behind each dataset was.
 
-**Reading the duplicates downstream:** the integrated layer resolves them by
-`fetch_ts` — **latest fetch wins**. That rule is why `fetch_ts` exists as a
-column and not merely as a filename.
+**Reading the duplicates downstream:** `fetch_ts` is the column that orders
+them, which is why it exists as data and not merely as a filename. But do **not**
+apply a naive "latest fetch of the day wins" — that silently destroys records.
+See §8.9: the gateway withdraws rows as well as adding them.
 
 ### 2.4 Why `lookback_days` should be raised from 7 to ~90
 
@@ -564,6 +565,52 @@ integrated layer.
 **8.8 De-duplicate by `fetch_ts` before counting anything.** Day-folders with
 multiple fetches (§2.3) will otherwise double-count every row in them.
 
+**8.9 The source is mutable: records are withdrawn, not only added.** This is
+the most consequential property in this document, and it was found by accident.
+
+Two fetches of `transactions/slot_date=2026-12-24`, **59 minutes apart**:
+
+| | 13:13 UTC | 14:12 UTC |
+|---|---|---|
+| rows | 953 | 939 |
+| gateway's own `TOTAL` | 953 | 939 |
+| distinct `TRANSACTION_NUMBER` | 949 | 935 |
+
+Diffed by `TRANSACTION_NUMBER`: **17 records vanished, 3 appeared.** The
+gateway's own count agrees, so this is the source changing its mind, not a
+truncated download. The disappearances are a coherent batch rather than noise:
+
+```
+Lease Finance Registration  11   <- all NAD AL SHEBA GARDENS, consecutive serials
+Grant                        2       810-810-2026, 810-814-2026, 810-818-2026 ...
+Delayed Sell                 1
+Sale                         1
+Delayed Mortgage             1
+Grant Pre-Registration       1
+```
+
+That pattern — one project, one procedure, sequential numbers — reads as a bulk
+registration being reversed or re-keyed by the registry.
+
+**Two hard consequences:**
+
+1. **"Latest fetch wins" per day destroys data.** Applied to 24 December it
+   would drop 17 records that demonstrably existed an hour earlier. Whether
+   they *should* count is a judgement about what a withdrawal means — but it
+   must be a decision in the integrated layer, not a silent side effect of a
+   de-duplication rule. The recommended shape is a union across fetches keyed
+   per record, marking rows absent from the newest fetch as withdrawn rather
+   than deleting them. The immutable-extracts design (ADR 0003) is what makes
+   this recoverable at all.
+
+2. **`TRANSACTION_NUMBER` is not unique within a single fetch** — 953 rows but
+   949 distinct values. It cannot serve alone as the record key; pair it with
+   the rest of the row, or hash the record.
+
+A third, quieter consequence: any figure you publish is a snapshot, not a fact.
+Two people running the same query a day apart will get different totals, and
+both will be right.
+
 ---
 
 ## 9. Measurement provenance
@@ -577,8 +624,11 @@ Every number in this document was computed from the archive on disk:
 | date keying, registration lag, 15.4% amount split | all 2,066 rows of `rents/slot_date=2026-01-21` |
 | double-count, area-name mismatch | all 1,211 rows of `transactions/slot_date=2026-02-10` |
 | weekend/holiday empty days, superseded run lines | all 744 lines of `runs.jsonl` + filesystem inventory, 2026-12-23 |
+| 24 h registration growth (§2.4) | first vs second fetch of 7 day-slots, 2026-12-24 |
+| record withdrawal (§8.9) | two fetches of `transactions/slot_date=2026-12-24`, 59 minutes apart, diffed by `TRANSACTION_NUMBER` |
 
-Archive state at 2026-12-23: **356 day-folders per dataset, 1 Jan → 22 Dec
-2026, no gaps**; 212,571 transaction records and 1,015,757 rent records;
-71.7 MB. Re-measure after any backfill extends coverage — fill rates are not
-guaranteed stable across months.
+Archive state at 2026-12-27: **360 day-folders per dataset, 1 Jan → 26 Dec
+2026, no gaps**; ~70 MB, mirrored to the private repo `dld-lakehouse-data`.
+Re-measure after any backfill extends coverage — fill rates are not guaranteed
+stable across months, and per §8.9 the row counts themselves are not stable even
+within a day.
