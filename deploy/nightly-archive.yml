@@ -14,12 +14,20 @@
 
 name: nightly-archive
 
+# SCHEDULE DISABLED. Verified 2026-12-27: the DLD gateway returns
+# "403 Client Error: Forbidden" to GitHub-hosted runners, while the identical
+# code succeeds from a home connection. The block is the operator's choice and
+# is not worked around here. Until this job runs somewhere the gateway accepts
+# (a machine on a residential connection, or a self-hosted runner), leaving the
+# cron enabled would only produce a failure notification every night.
+#
+# To re-enable, uncomment the schedule block:
 on:
-  schedule:
-    # 22:00 UTC = 02:00 Dubai. The downloader only ever fetches up to
-    # "yesterday in Dubai", so running after Dubai midnight picks up a whole
-    # day with nothing still accumulating.
-    - cron: "0 22 * * *"
+  # schedule:
+  #   # 22:00 UTC = 02:00 Dubai. The downloader only ever fetches up to
+  #   # "yesterday in Dubai", so running after Dubai midnight picks up a whole
+  #   # day with nothing still accumulating.
+  #   - cron: "0 22 * * *"
   workflow_dispatch:        # lets you run it by hand from the Actions tab
 
 # Never let two runs overlap: both would fetch the same days and hammer a
@@ -37,13 +45,13 @@ jobs:
 
     steps:
       - name: Check out the data repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           path: data-repo
           fetch-depth: 1     # shallow: we only ever append
 
       - name: Check out the downloader (public repo)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: UtsavDM/dld-lakehouse
           ref: master
@@ -99,10 +107,22 @@ jobs:
           echo "--- watermarks ---"
           cat data/control/watermarks.json
 
-      - name: Fail if the gateway throttled us
-        if: steps.download.outputs.exit_code == '2'
+      # The download step always exits 0 so that partial progress still gets
+      # committed. That means THIS step is the only thing standing between a
+      # crashed download and a green tick — anything non-zero must fail here,
+      # not just the throttle code. A silent failure in an archive that cannot
+      # be backfilled is the worst outcome this pipeline has.
+      - name: Fail if the download did not succeed
+        if: steps.download.outputs.exit_code != '0'
         run: |
-          echo "::error::The gateway signalled throttling (exit 2). Whatever downloaded"
-          echo "::error::before the stop has been committed; the watermark is intact and"
-          echo "::error::tomorrow's run resumes from there. Do not re-run immediately."
+          code='${{ steps.download.outputs.exit_code }}'
+          if [ "$code" = "2" ]; then
+            echo "::error::The gateway signalled throttling (exit 2). Whatever downloaded"
+            echo "::error::before the stop has been committed; the watermark is intact and"
+            echo "::error::tomorrow's run resumes from there. Do not re-run immediately."
+          else
+            echo "::error::The downloader failed with exit code ${code}. Read the Download"
+            echo "::error::step's log above for the traceback. Anything that landed before"
+            echo "::error::the failure has been committed and the watermark is intact."
+          fi
           exit 1
